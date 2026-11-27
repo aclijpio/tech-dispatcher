@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fleet-service
+  namespace: tech-dispatcher
+spec:
+  replicas: 2   # 3 партиции telemetry.raw — потолок параллелизма чтения
+  selector:
+    matchLabels: { app: fleet-service }
+  template:
+    metadata:
+      labels: { app: fleet-service }
+    spec:
+      containers:
+        - name: app
+          image: registry.example.com/tech-dispatcher/fleet-service:0.1.0   # ЗАМЕНИ на свой registry
+          ports:
+            - containerPort: 8082
+          env:
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: tech-dispatcher-kafka-bootstrap:9092 }
+            - { name: DB_URL, value: jdbc:postgresql://postgres-fleet:5432/fleet }
+            - { name: DB_USERNAME, value: fleet }
+            - { name: DB_PASSWORD, value: fleet }
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 8082 }
+            initialDelaySeconds: 15
+          livenessProbe:
+            httpGet: { path: /actuator/health, port: 8082 }
+            initialDelaySeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fleet-service
+  namespace: tech-dispatcher
+spec:
+  selector: { app: fleet-service }
+  ports:
+    - port: 8082

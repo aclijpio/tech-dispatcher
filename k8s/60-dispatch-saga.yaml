@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dispatch-saga
+  namespace: tech-dispatcher
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: dispatch-saga }
+  template:
+    metadata:
+      labels: { app: dispatch-saga }
+    spec:
+      containers:
+        - name: app
+          image: registry.example.com/tech-dispatcher/dispatch-saga:0.1.0   # ЗАМЕНИ на свой registry
+          ports:
+            - containerPort: 8084
+          env:
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: tech-dispatcher-kafka-bootstrap:9092 }
+            - { name: DB_URL, value: jdbc:postgresql://postgres-dispatch:5432/dispatch }
+            - { name: DB_USERNAME, value: dispatch }
+            - { name: DB_PASSWORD, value: dispatch }
+            # хаос выключен в кластере; для демо-компенсаций подними до 0.25
+            - { name: DISPATCH_CHAOS_PROBABILITY, value: "0.0" }
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 8084 }
+            initialDelaySeconds: 15
+          livenessProbe:
+            httpGet: { path: /actuator/health, port: 8084 }
+            initialDelaySeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dispatch-saga
+  namespace: tech-dispatcher
+spec:
+  selector: { app: dispatch-saga }
+  ports:
+    - port: 8084

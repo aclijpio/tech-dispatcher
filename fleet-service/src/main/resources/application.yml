@@ -1,0 +1,40 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: fleet-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/fleet}
+    username: ${DB_USERNAME:fleet}
+    password: ${DB_PASSWORD:fleet}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: fleet-service
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      # новая группа читает топик с начала истории, а не с "хвоста"
+      auto-offset-reset: earliest
+      properties:
+        # доверяем только своим пакетам событий
+        spring.json.trusted.packages: com.techdispatcher
+        # продюсеры не пишут type-headers, тип задаётся в каждом листенере
+        spring.json.use.type.headers: false
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        spring.json.add.type.headers: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

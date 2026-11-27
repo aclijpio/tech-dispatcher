@@ -1,0 +1,37 @@
+# Перед деплоем: собрать и запушить образы (см. README, раздел Kubernetes).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: telemetry-ingest
+  namespace: tech-dispatcher
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: telemetry-ingest }
+  template:
+    metadata:
+      labels: { app: telemetry-ingest }
+    spec:
+      containers:
+        - name: app
+          image: registry.example.com/tech-dispatcher/telemetry-ingest:0.1.0   # ЗАМЕНИ на свой registry
+          ports:
+            - containerPort: 8081
+          env:
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: tech-dispatcher-kafka-bootstrap:9092 }
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 8081 }
+            initialDelaySeconds: 15
+          livenessProbe:
+            httpGet: { path: /actuator/health, port: 8081 }
+            initialDelaySeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: telemetry-ingest
+  namespace: tech-dispatcher
+spec:
+  selector: { app: telemetry-ingest }
+  ports:
+    - port: 8081

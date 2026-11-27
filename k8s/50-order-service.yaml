@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order-service
+  namespace: tech-dispatcher
+spec:
+  replicas: 1   # outbox-релей без блокировок: масштабировать после добавления SKIP LOCKED
+  selector:
+    matchLabels: { app: order-service }
+  template:
+    metadata:
+      labels: { app: order-service }
+    spec:
+      containers:
+        - name: app
+          image: registry.example.com/tech-dispatcher/order-service:0.1.0   # ЗАМЕНИ на свой registry
+          ports:
+            - containerPort: 8083
+          env:
+            - { name: KAFKA_BOOTSTRAP_SERVERS, value: tech-dispatcher-kafka-bootstrap:9092 }
+            - { name: DB_URL, value: jdbc:postgresql://postgres-order:5432/order }
+            - { name: DB_USERNAME, value: order }
+            - { name: DB_PASSWORD, value: order }
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 8083 }
+            initialDelaySeconds: 15
+          livenessProbe:
+            httpGet: { path: /actuator/health, port: 8083 }
+            initialDelaySeconds: 30
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order-service
+  namespace: tech-dispatcher
+spec:
+  selector: { app: order-service }
+  ports:
+    - port: 8083

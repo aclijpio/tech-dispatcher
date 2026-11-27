@@ -1,0 +1,44 @@
+server:
+  port: 8084
+
+spring:
+  application:
+    name: dispatch-saga
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/dispatch}
+    username: ${DB_USERNAME:dispatch}
+    password: ${DB_PASSWORD:dispatch}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    consumer:
+      group-id: dispatch-saga
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
+      auto-offset-reset: earliest
+      properties:
+        spring.json.trusted.packages: com.techdispatcher
+        spring.json.use.type.headers: false
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        spring.json.add.type.headers: false
+
+dispatch:
+  # вероятность сбоя подтверждения резервирования — для демонстрации компенсации
+  chaos:
+    probability: ${DISPATCH_CHAOS_PROBABILITY:0.25}
+  # сколько ждём подтверждения резервирования от fleet-service
+  reservation-timeout: 30s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

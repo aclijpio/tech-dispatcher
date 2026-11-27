@@ -1,0 +1,27 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: telemetry-ingest
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      # acks=all: запись подтверждается только после того, как попала на диск лидера
+      acks: all
+      properties:
+        # идемпотентный продюсер: брокер отбрасывает дубли при ретрае записи
+        enable.idempotence: true
+        # не пишем Java-имена классов в заголовки: контракт — JSON, а не классы JVM
+        spring.json.add.type.headers: false
+        # микробатчинг: чуть задержки — заметно меньше мелких запросов
+        linger.ms: 5
+        compression.type: lz4
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info

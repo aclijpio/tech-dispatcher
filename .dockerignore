@@ -1,0 +1,7 @@
+.git
+.idea
+.vscode
+*.iml
+README.md
+k8s
+scripts

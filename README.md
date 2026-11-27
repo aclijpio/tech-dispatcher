@@ -1,0 +1,212 @@
+# tech-dispatcher — Диспетчер техники
+
+Платформа назначения заявок мобильным бригадам с телеметрией от машин.
+Пет-проект на **Apache Kafka + микросервисы**: сага-оркестрация, транзакционный outbox,
+retry/DLQ, Testcontainers, Kubernetes-манифесты.
+
+Стек: **Java 21, Spring Boot 3.3, spring-kafka, PostgreSQL, Kafka 3.9 (KRaft, без ZooKeeper), Docker Compose, Testcontainers, Strimzi (k8s)**.
+
+---
+
+## Архитектура
+
+```
+                       telemetry-emulator.sh (N машин, батчи)
+                                 │ POST /api/telemetry
+                                 ▼
+                        ┌──────────────────┐
+                        │ telemetry-ingest │  ключ = device_id
+                        └────────┬─────────┘
+                                 ▼
+                   telemetry.raw (3 партиции)
+                                 │
+                ┌────────────────┼──────────────────┐
+                ▼                │                  │
+        ┌──────────────┐         │          ┌───────────────────┐
+        │ fleet-service │        │          │ notification-     │
+        │ состояние в PG│        │          │ service (retry+DLQ)│
+        └──────┬───────┘         │          └───────────────────┘
+               │ fleet.status-changed               ▲  ▲  ▲
+               │            ┌──────────────────────┘  │  │ (order.created / dispatched /
+               ▼            │                         │  │  failed / fleet.status-changed)
+    ┌──────────────┐  POST /api/orders                │  │
+    │ dispatch-saga│◄── order.created (через outbox)──┴──┘
+    │  (оркестратор)│───────── dispatch.reserved ───► fleet-service
+    │   в своей PG  │◄── подтверждение (RESERVATION) ┘
+    └──────┬───────┘───────── order.dispatched / order.failed ───► order-service, notification
+           │ при сбое: dispatch.cancelled (компенсация) + order.failed
+```
+
+Поток happy-path: `order.created → [сага выбрала машину] → dispatch.reserved →
+fleet пометил занятой → fleet.status-changed(RESERVATION) → order.dispatched → статус заявки обновлён`.
+
+Сбой: компенсация `dispatch.cancelled` (машина возвращается в парк) + `order.failed`.
+Два триггера компенсации: «хаос» в саге и таймаут подтверждения (30 с, свипер).
+
+### Топики и события
+
+| Топик | Ключ | Партиции | Событие |
+|---|---|---|---|
+| `telemetry.raw` | device_id | 3 | `TelemetryEvent` |
+| `fleet.status-changed` | vehicle_id | 2 | `FleetStatusEvent` |
+| `order.created` / `order.dispatched` / `order.failed` | order_id | 2 | `OrderEvent` |
+| `dispatch.reserved` / `dispatch.cancelled` | vehicle_id | 2 | `ReservationEvent` / `ReservationCancelledEvent` |
+| `<topic>.DLT` | как у исходного | 1 | оригинал + заголовки ошибки |
+
+Контракты — record'ы в модуле [common](common/src/main/java/com/techdispatcher/common/events):
+JSON snake_case, продюсеры отключают type-headers, консьюмеры маппят payload на свой тип.
+
+---
+
+## Быстрый старт (Docker Compose)
+
+```bash
+# 1) собрать jar (JDK 21)
+./mvnw -DskipTests package          # Windows: mvnw.cmd или bash mvnw
+
+# 2) поднять стек: Kafka KRaft + kafka-ui + 3×PostgreSQL + 5 сервисов
+docker compose up -d --build
+
+# 3) эмулятор парка: шлёт телеметрию каждые 2 секунды
+bash scripts/telemetry-emulator.sh 10 2        # 10 машин, интервал 2с
+
+# один батч и выход:
+ONCE=1 bash scripts/telemetry-emulator.sh 10 2
+```
+
+Порты: kafka-ui **http://localhost:8080**, telemetry-ingest 8081, fleet 8082,
+order 8083, saga 8084, notification 8085, Kafka EXTERNAL `localhost:29092`.
+
+```bash
+# создать заявку
+curl -X POST http://localhost:8083/api/orders \
+  -H "Content-Type: application/json" \
+  -d '{"description":"Deliver parts to base"}'
+
+# статус заявки
+curl http://localhost:8083/api/orders
+
+# состояние парка в fleet
+docker compose exec postgres-fleet psql -U fleet -d fleet \
+  -c "select vehicle_id, available, status from vehicle_state order by 1;"
+```
+
+Остановить: `docker compose down` (данные PG в named volumes; добавить `-v` чтобы стереть).
+
+---
+
+## Демо-сценарии
+
+### 1. Компенсация саги («хаос»)
+В compose у саги `DISPATCH_CHAOS_PROBABILITY=0.25` — ~25% заявок получат сбой
+после резервирования и откатятся. Смотри логи:
+```bash
+docker compose logs dispatch-saga | grep -E "Сага|компенс"
+docker compose logs notification-service | grep Уведомление
+```
+В БД fleet видно откат: машина после компенсации снова `available=true`.
+Для «чистого» прогона поставь `DISPATCH_CHAOS_PROBABILITY: 0.0` в compose.
+
+### 2. Retry + DLQ (poison-сообщение)
+notification-service валится на сообщениях, у которых `vehicleId`/`orderId` начинается с `poison`.
+Через kafka-ui отправь в `fleet.status-changed` (или консольным продюсером):
+```json
+{"vehicle_id":"poison-1","available":true,"reason":"TELEMETRY","occurred_at":1700000000000}
+```
+Лог покажет 3 ретрая, затем сообщение уедет в `fleet.status-changed.DLT`
+с заголовками `kafka_dlt-exception-*`. Дотянуться до DLT можно в kafka-ui ( topic → Messages ).
+
+### 3. Таймаут резервирования
+Останови fleet-service во время активной саги — через 30 с свипер саги отправит
+`dispatch.cancelled` + `order.failed` (компенсация «по недосмотру»).
+
+---
+
+## Тесты
+
+Пять интеграционных тестов на **реальных Kafka и PostgreSQL** (Testcontainers,
+`@ServiceConnection`). Требуется запущенный Docker.
+
+```bash
+./mvnw test
+```
+
+| Тест | Что проверяет |
+|---|---|
+| `FleetServiceIntegrationTest` | телеметрия → состояние в PG → `fleet.status-changed` |
+| `OrderOutboxIntegrationTest` | заявка + outbox атомарно, релей публикует `order.created` |
+| `SagaHappyPathTest` | заявка → резерв → подтверждение → `order.dispatched` |
+| `SagaCompensationTest` | сбой подтверждения → `dispatch.cancelled` + `order.failed` |
+| `NotificationDlqIntegrationTest` | poison → ретраи → сообщение в `.DLT` |
+
+### Троблшутинг окружения (Windows)
+- Testcontainers не видит Docker: в `~/.testcontainers.properties` укажи
+  `docker.host=npipe:////./pipe/dockerDesktopLinuxEngine` (или `docker_cli` для свежих Docker Desktop).
+- Ошибка `client version 1.32 is too old`: parent pom форсит docker-java 3.7.1
+  (dependencyManagement) — уже настроено, не удаляй.
+
+---
+
+## Kubernetes
+
+Манифесты в [k8s/](k8s): Strimzi Kafka (KRaft, ephemeral), KafkaTopic-контракты,
+PostgreSQL (Deployment+PVC+Service), деплойменты сервисов с actuator-пробами.
+
+```bash
+# 1) Strimzi (0.45+)
+kubectl create namespace kafka
+kubectl create -f 'https://strimzi.io/install/latest?namespace=kafka' -n kafka
+
+# 2) собрать и запушить образы (подставь свой registry вместо registry.example.com)
+docker build -f telemetry-ingest/Dockerfile -t registry.example.com/tech-dispatcher/telemetry-ingest:0.1.0 .
+# ... аналогично для остальных 4 сервисов
+docker push ...
+
+# 3) применить манифесты
+kubectl apply -f k8s/
+```
+
+Замечания к k8s-варианту: у fleet-service `replicas: 2` (потолок — 3 партиции),
+у order-service `replicas: 1` (outbox-релей без `SKIP LOCKED` не масштабируется — см. ниже).
+
+---
+
+## Структура репозитория
+
+```
+common-events/            контракты событий + имена топиков (модуль-библиотека)
+telemetry-ingest/         REST приёма телеметрии → telemetry.raw
+fleet-service/            консьюмер телеметрии: состояние машин в PG, команды резервирования
+order-service/            CRUD заявок + транзакционный outbox
+dispatch-saga/            оркестратор: выбор машины, резерв, компенсации, таймауты
+notification-service/     консьюмер 4 топиков: retry, DLT
+scripts/                  эмулятор парка машин
+k8s/                      манифесты Kubernetes (Strimzi + сервисы)
+docker-compose.yml        локальный стек
+```
+
+---
+
+## Карта тем собеседования → код
+
+| Тема | Где смотреть |
+|---|---|
+| Топик/партиция/ключ/порядок | `common-events/Topics.java`, `TelemetryController` (ключ=device_id), `KafkaTopicConfig` (3 партиции) |
+| Consumer group, at-least-once, manual commit | `fleet-service/TelemetryConsumer` (Acknowledgment), `KafkaConsumerConfig` (AckMode.MANUAL) |
+| Продюсер: acks, идемпотентность | `application.yml` сервисов (`acks: all`, `enable.idempotence`) |
+| Outbox-паттерн | `order-service/OrderService` (одна транзакция), `OutboxPublisher` (релей), тест `OrderOutboxIntegrationTest` |
+| Сага-оркестрация, компенсации | `dispatch-saga/SagaOrchestrator`, `ReservationTimeoutSweeper`, тесты саги |
+| Идемпотентный консьюмер | `SagaOrchestrator.onOrderCreated` (dedupe по orderId), `FleetStateService` (перезапись состояния) |
+| Retry + DLQ | `notification-service/KafkaErrorConfig`, `NotificationDlqIntegrationTest` |
+| Local view вместо HTTP-запросов | `dispatch-saga/VehicleView` (материализованный взгляд на парк) |
+| Атомарный захват ресурса | `VehicleViewRepository.reserveIfAvailable` (conditional UPDATE) |
+
+## Честные упрощения (и что делать «по-продакшн»
+
+- RF=1 и один брокер — для пет-проекта; в проде replicas ≥ 3, RF=3, `min.insync.replicas=2`.
+- Outbox-релей масштабируется только с блокировками (`FOR UPDATE SKIP LOCKED`) или шардированием по ключу.
+- События без версионирования схемы; для эволюции — Schema Registry + Avro/Protobuf.
+- Компенсация в fleet-service возвращает машину без проверки на поломку (упрощение, см. комментарий в коде).
+- Пароли БД в env без Secret'ов; в k8s — Secret/vault.
+- Нет авторизации REST (Spring Security подключается отдельно).
+- Наблюдаемость: actuator+logs; дальше — Micrometer + Prometheus/Grafana, трейсинг с корреляцией по orderId.

@@ -1,0 +1,160 @@
+# PostgreSQL: database per service — три независимых инстанса.
+# Для пет-проекта PVC 1Gi; в проде — оператор (CloudNativePG/ patroni) или managed-БД.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pgdata-fleet
+  namespace: tech-dispatcher
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-fleet
+  namespace: tech-dispatcher
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres-fleet }
+  template:
+    metadata:
+      labels: { app: postgres-fleet }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - { name: POSTGRES_DB, value: fleet }
+            - { name: POSTGRES_USER, value: fleet }
+            - { name: POSTGRES_PASSWORD, value: fleet }
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "fleet", "-d", "fleet"] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: pgdata-fleet }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-fleet
+  namespace: tech-dispatcher
+spec:
+  selector: { app: postgres-fleet }
+  ports:
+    - port: 5432
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pgdata-order
+  namespace: tech-dispatcher
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-order
+  namespace: tech-dispatcher
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres-order }
+  template:
+    metadata:
+      labels: { app: postgres-order }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - { name: POSTGRES_DB, value: order }
+            - { name: POSTGRES_USER, value: order }
+            - { name: POSTGRES_PASSWORD, value: order }
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "order", "-d", "order"] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: pgdata-order }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-order
+  namespace: tech-dispatcher
+spec:
+  selector: { app: postgres-order }
+  ports:
+    - port: 5432
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: pgdata-dispatch
+  namespace: tech-dispatcher
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres-dispatch
+  namespace: tech-dispatcher
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: postgres-dispatch }
+  template:
+    metadata:
+      labels: { app: postgres-dispatch }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - { name: POSTGRES_DB, value: dispatch }
+            - { name: POSTGRES_USER, value: dispatch }
+            - { name: POSTGRES_PASSWORD, value: dispatch }
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "dispatch", "-d", "dispatch"] }
+            initialDelaySeconds: 5
+            periodSeconds: 5
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: pgdata-dispatch }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-dispatch
+  namespace: tech-dispatcher
+spec:
+  selector: { app: postgres-dispatch }
+  ports:
+    - port: 5432
