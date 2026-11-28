@@ -169,6 +169,31 @@ curl -X POST http://localhost:8083/api/orders -H "Content-Type: application/json
 - ленивый `SupplierJwtDecoder`: неверный issuer не валит старт приложения, а стреляет
   на первом запросе с токеном — ищите 500 в логах, а не падение контейнера.
 
+## MCP-сервер (mcp-server)
+
+Spring AI MCP-сервер (stdio-транспорт): AI-клиент (ZCode, Claude и т.п.) может управлять системой инструментами. Запускается как дочерний процесс; **stdout — только JSON-RPC**, логи исключительно в файл (`logback-spring.xml`, иначе протокол ломается).
+
+| Инструмент | Что делает |
+|---|---|
+| `create_order` | создать заявку (сам берёт токен у Keycloak, client credentials) |
+| `list_orders` | список заявок со статусами |
+| `get_fleet_state` | состояние парка из БД fleet-service |
+| `get_saga_states` | последние саги и их состояния |
+| `list_kafka_topics` | топики с партициями/репликами |
+| `read_dlq` | сообщения из `*.DLT` с заголовками ошибок |
+
+Подключение клиента (ZCode `~/.zcode/cli/config.json` → `mcp.servers`):
+
+```json
+"tech-dispatcher": {
+  "type": "stdio",
+  "command": "C:\\Users\\Almaz\\.jdks\\ms-21.0.12.1\\bin\\java.exe",
+  "args": ["-jar", "C:\\Users\\Almaz\\Desktop\\tech-dispatcher\\mcp-server\\target\\mcp-server.jar"]
+}
+```
+
+Сервер работает на хосте, поэтому адреса — `localhost`/публикуемые порты (Kafka `:29092`, БД `:5433`/`:5435`). Все пути/секреты переопределяются env: `ORDER_API_URL`, `KEYCLOAK_*`, `FLEET_DB_*`, `DISPATCH_DB_*`, `KAFKA_BOOTSTRAP`, `MCP_LOG_FILE`.
+
 ## Тесты
 
 Восемь интеграционных тестов на **реальных Kafka, PostgreSQL и Keycloak** (Testcontainers,
@@ -228,6 +253,7 @@ fleet-service/            консьюмер телеметрии: состоя�
 order-service/            CRUD заявок + транзакционный outbox
 dispatch-saga/            оркестратор: выбор машины, резерв, компенсации, таймауты
 notification-service/     консьюмер 4 топиков: retry, DLT
+mcp-server/               Spring AI MCP-сервер: инструменты управления системой для AI-клиентов
 scripts/                  эмулятор парка машин
 k8s/                      манифесты Kubernetes (Strimzi + сервисы)
 docker-compose.yml        локальный стек

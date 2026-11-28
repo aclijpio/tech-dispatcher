@@ -1,0 +1,39 @@
+spring:
+  application:
+    name: mcp-server
+  main:
+    banner-mode: off
+    web-application-type: none
+  ai:
+    mcp:
+      server:
+        name: tech-dispatcher-mcp
+        version: 0.1.0
+        type: SYNC
+
+# КРИТИЧНО для stdio: stdout — только JSON-RPC. Логи настраивает logback-spring.xml (только файл).
+
+# Сервер работает на ХОСТЕ (stdio-процесс), поэтому все адреса — localhost/публикуемые порты
+keycloak:
+  token-url: ${KEYCLOAK_TOKEN_URL:http://localhost:8180/realms/tech-dispatcher/protocol/openid-connect/token}
+  client-id: ${KEYCLOAK_CLIENT_ID:dispatcher-cli}
+  client-secret: ${KEYCLOAK_CLIENT_SECRET:dispatcher-secret}
+
+order:
+  api:
+    url: ${ORDER_API_URL:http://localhost:8083}
+
+fleet:
+  db:
+    url: ${FLEET_DB_URL:jdbc:postgresql://localhost:5433/fleet}
+    user: ${FLEET_DB_USER:fleet}
+    password: ${FLEET_DB_PASSWORD:fleet}
+
+dispatch:
+  db:
+    url: ${DISPATCH_DB_URL:jdbc:postgresql://localhost:5435/dispatch}
+    user: ${DISPATCH_DB_USER:dispatch}
+    password: ${DISPATCH_DB_PASSWORD:dispatch}
+
+kafka:
+  bootstrap: ${KAFKA_BOOTSTRAP:localhost:29092}
