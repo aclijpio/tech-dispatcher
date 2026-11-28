@@ -194,6 +194,21 @@ Spring AI MCP-сервер (stdio-транспорт): AI-клиент (ZCode, C
 
 Сервер работает на хосте, поэтому адреса — `localhost`/публикуемые порты (Kafka `:29092`, БД `:5433`/`:5435`). Все пути/секреты переопределяются env: `ORDER_API_URL`, `KEYCLOAK_*`, `FLEET_DB_*`, `DISPATCH_DB_*`, `KAFKA_BOOTSTRAP`, `MCP_LOG_FILE`.
 
+## Наблюдаемость (Micrometer → Prometheus → Grafana)
+
+Все 5 сервисов отдают метрики на `/actuator/prometheus` (Micrometer, registry-prometheus).
+Конфигурация как код: `observability/` (scrape-config Prometheus, provisioning datasource
+и дашборда Grafana).
+
+- **Grafana**: http://localhost:3000 (admin/admin), дашборд «Tech Dispatcher — Overview»:
+  up-статусы, JVM heap/threads, CPU, HTTP rate по статусам, скорость чтения консьюмеров, lag.
+- **Prometheus**: http://localhost:9090 (targets: 5 сервисов).
+
+> [!note] Латентный баг, найденный при подключении метрик
+> У консьюмер-сервисов (fleet, saga, notification) не было web-стартера — actuator не слушал
+> HTTP вообще, health-пробы k8s никогда бы не прошли. Фикс: `spring-boot-starter-web`
+> во всех консьюмерах.
+
 ## Тесты
 
 Восемь интеграционных тестов на **реальных Kafka, PostgreSQL и Keycloak** (Testcontainers,

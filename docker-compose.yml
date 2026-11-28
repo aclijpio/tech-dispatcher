@@ -41,6 +41,28 @@ services:
       kafka:
         condition: service_healthy
 
+  # --- Наблюдаемость: Micrometer /actuator/prometheus -> Prometheus -> Grafana ---
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: tech-dispatcher-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana-oss:11.3.0
+    container_name: tech-dispatcher-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
   # Identity provider: realm tech-dispatcher импортируется из JSON при старте (realm as code).
   # start-dev — dev-режим; в проде start за HTTPS-прокси и KC_BOOTSTRAP_ADMIN_* секреты из Secret'ов.
   keycloak:
