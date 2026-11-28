@@ -18,6 +18,7 @@ spec:
             - containerPort: 8083
           env:
             - { name: KAFKA_BOOTSTRAP_SERVERS, value: tech-dispatcher-kafka-bootstrap:9092 }
+            - { name: KEYCLOAK_ISSUER_URI, value: http://keycloak:8180/realms/tech-dispatcher }
             - { name: DB_URL, value: jdbc:postgresql://postgres-order:5432/order }
             - { name: DB_USERNAME, value: order }
             - { name: DB_PASSWORD, value: order }

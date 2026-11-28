@@ -1,0 +1,106 @@
+# Keycloak: realm импортируется из ConfigMap (realm as code).
+# Порт 8180 совпадает с docker-compose: issuer в токенах одинаковый в обоих окружениях.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+  namespace: tech-dispatcher
+data:
+  realm-tech-dispatcher.json: |
+    {
+      "realm": "tech-dispatcher",
+      "enabled": true,
+      "sslRequired": "none",
+      "accessTokenLifespan": 300,
+      "roles": {
+        "realm": [
+          { "name": "DEVICE", "description": "Устройства: отправка телеметрии" },
+          { "name": "DISPATCHER", "description": "Диспетчеры: управление заявками" }
+        ]
+      },
+      "clients": [
+        {
+          "clientId": "telemetry-emulator",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": false,
+          "secret": "telemetry-secret",
+          "serviceAccountsEnabled": true,
+          "standardFlowEnabled": false,
+          "directAccessGrantsEnabled": false
+        },
+        {
+          "clientId": "dispatcher-cli",
+          "enabled": true,
+          "protocol": "openid-connect",
+          "publicClient": false,
+          "secret": "dispatcher-secret",
+          "serviceAccountsEnabled": true,
+          "standardFlowEnabled": false,
+          "directAccessGrantsEnabled": false
+        }
+      ],
+      "users": [
+        {
+          "username": "service-account-telemetry-emulator",
+          "enabled": true,
+          "serviceAccountClientId": "telemetry-emulator",
+          "realmRoles": ["DEVICE"]
+        },
+        {
+          "username": "service-account-dispatcher-cli",
+          "enabled": true,
+          "serviceAccountClientId": "dispatcher-cli",
+          "realmRoles": ["DISPATCHER"]
+        }
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: tech-dispatcher
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: keycloak }
+  template:
+    metadata:
+      labels: { app: keycloak }
+    spec:
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.0
+          command: ["start-dev", "--import-realm"]
+          env:
+            - { name: KEYCLOAK_ADMIN, value: admin }
+            - { name: KEYCLOAK_ADMIN_PASSWORD, value: admin }   # в проде — из Secret
+            - { name: KC_BOOTSTRAP_ADMIN_USERNAME, value: admin }
+            - { name: KC_BOOTSTRAP_ADMIN_PASSWORD, value: admin }
+            - { name: KC_HOSTNAME, value: keycloak }
+            - { name: KC_HTTP_PORT, value: "8180" }
+          ports:
+            - containerPort: 8180
+          volumeMounts:
+            - name: realm
+              mountPath: /opt/keycloak/data/import/realm-tech-dispatcher.json
+              subPath: realm-tech-dispatcher.json
+          readinessProbe:
+            httpGet: { path: /realms/tech-dispatcher, port: 8180 }
+            initialDelaySeconds: 30
+            periodSeconds: 5
+      volumes:
+        - name: realm
+          configMap:
+            name: keycloak-realm
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: tech-dispatcher
+spec:
+  selector: { app: keycloak }
+  ports:
+    - port: 8180

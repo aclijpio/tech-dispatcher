@@ -4,6 +4,12 @@ server:
 spring:
   application:
     name: telemetry-ingest
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          # Keycloak: сервис скачивает JWKS (публичные ключи) отсюда и проверяет JWT локально
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://localhost:8180/realms/tech-dispatcher}
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:

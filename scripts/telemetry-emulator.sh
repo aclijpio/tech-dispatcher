@@ -1,13 +1,36 @@
 #!/usr/bin/env bash
-# Эмулятор парка машин: раз в интервал шлёт батч телеметрии в telemetry-ingest.
+# Эмулятор парка машин: получает JWT у Keycloak (client credentials) и шлёт телеметрию.
 # Использование:
-#   ./telemetry-emulator.sh [машин] [интервал_сек] [url]   — бесконечный режим
-#   ONCE=1 ./telemetry-emulator.sh 10 2                    — один батч и выход (для smoke-теста)
+#   ./telemetry-emulator.sh [машин] [интервал_сек] [url]
+#   ONCE=1 ./telemetry-emulator.sh 10 2    — один батч и выход (для smoke-теста)
+#   SKIP_AUTH=1 ...                        — без токена (когда Keycloak не поднят)
 set -euo pipefail
 
 COUNT="${1:-10}"
 INTERVAL="${2:-2}"
 URL="${3:-http://localhost:8081/api/telemetry}"
+KC_URL="${KC_URL:-http://localhost:8180}"
+CLIENT_ID="${CLIENT_ID:-telemetry-emulator}"
+CLIENT_SECRET="${CLIENT_SECRET:-telemetry-secret}"
+TOKEN_URL="$KC_URL/realms/tech-dispatcher/protocol/openid-connect/token"
+
+token=""
+token_exp=0
+
+get_token() {
+  resp=$(curl -sS -X POST "$TOKEN_URL" \
+    -d grant_type=client_credentials \
+    -d client_id="$CLIENT_ID" \
+    -d client_secret="$CLIENT_SECRET")
+  token=$(printf '%s' "$resp" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+  exp_in=$(printf '%s' "$resp" | sed -n 's/.*"expires_in":\([0-9]*\).*/\1/p')
+  if [ -z "$token" ]; then
+    echo "WARN: токен не получен: $resp" >&2
+    return 1
+  fi
+  # обновляем заранее, за 30 сек до конца жизни токена
+  token_exp=$(( $(date +%s) + ${exp_in:-300} - 30 ))
+}
 
 echo "Эмулятор: ${COUNT} машин, интервал ${INTERVAL}s → ${URL}"
 
@@ -28,10 +51,18 @@ while true; do
   done
   batch="[${batch}]"
 
-  if curl -s -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" -d "$batch" "$URL" | grep -q 202; then
+  auth_args=()
+  if [ "${SKIP_AUTH:-0}" != "1" ]; then
+    if [ -z "$token" ] || [ "$(date +%s)" -ge "$token_exp" ]; then
+      get_token || { sleep "$INTERVAL"; continue; }
+    fi
+    auth_args=(-H "Authorization: Bearer $token")
+  fi
+
+  if curl -s -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" "${auth_args[@]}" -d "$batch" "$URL" | grep -q 202; then
     echo "sent ${COUNT} readings"
   else
-    echo "WARN: ingest недоступен, повтор через ${INTERVAL}s" >&2
+    echo "WARN: ingest недоступен/отказано, повтор через ${INTERVAL}s" >&2
   fi
 
   if [ "${ONCE:-0}" = "1" ]; then exit 0; fi

@@ -41,6 +41,26 @@ services:
       kafka:
         condition: service_healthy
 
+  # Identity provider: realm tech-dispatcher импортируется из JSON при старте (realm as code).
+  # start-dev — dev-режим; в проде start за HTTPS-прокси и KC_BOOTSTRAP_ADMIN_* секреты из Secret'ов.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    container_name: tech-dispatcher-keycloak
+    command: start-dev --import-realm
+    ports:
+      - "8180:8180"
+    environment:
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: admin
+      # issuer в токенах — http://keycloak:8180/... (hostname пиннинг + единый порт внутри и снаружи).
+      # Иначе dev-режим ставит iss по URL запроса, и хостовые токены не валидируются из сети compose.
+      KC_HOSTNAME: keycloak
+      KC_HTTP_PORT: 8180
+    volumes:
+      - ./keycloak/realm-tech-dispatcher.json:/opt/keycloak/data/import/realm-tech-dispatcher.json:ro
+
   # --- PostgreSQL: своя БД на сервис (database per service) ---
 
   postgres-fleet:
@@ -101,6 +121,7 @@ services:
       - "8081:8081"
     environment:
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KEYCLOAK_ISSUER_URI: http://keycloak:8180/realms/tech-dispatcher
     depends_on:
       kafka:
         condition: service_healthy
@@ -135,6 +156,7 @@ services:
       DB_URL: jdbc:postgresql://postgres-order:5432/order
       DB_USERNAME: order
       DB_PASSWORD: order
+      KEYCLOAK_ISSUER_URI: http://keycloak:8180/realms/tech-dispatcher
     depends_on:
       kafka:
         condition: service_healthy

@@ -75,7 +75,7 @@ ONCE=1 bash scripts/telemetry-emulator.sh 10 2
 ```
 
 Порты: kafka-ui **http://localhost:8080**, telemetry-ingest 8081, fleet 8082,
-order 8083, saga 8084, notification 8085, Kafka EXTERNAL `localhost:29092`.
+order 8083, saga 8084, notification 8085, Keycloak **http://localhost:8180**, Kafka EXTERNAL `localhost:29092`.
 
 ```bash
 # создать заявку
@@ -122,9 +122,56 @@ notification-service валится на сообщениях, у которых
 
 ---
 
+## Аутентификация (Keycloak)
+
+REST-входы защищены OAuth2/OIDC: Keycloak — identity provider, REST-сервисы — **resource-серверы**.
+Механика: сервис скачивает у issuer'а публичные ключи (JWKS) и проверяет подпись каждого JWT
+**локально, без похода в Keycloak на каждый запрос** — поэтому resource-серверы масштабируются свободно,
+а падение Keycloak влияет только на выдачу новых токенов, не на проверку существующих.
+Kafka-внутрянка аутентификации не требует (см. «Честные упрощения»).
+
+Роли лежат в клейме JWT `realm_access.roles` и конвертируются в `ROLE_*`:
+
+| Клиент | Флоу | Роль | Доступ |
+|---|---|---|---|
+| `telemetry-emulator` | client credentials (machine-to-machine) | `DEVICE` | `POST /api/telemetry` |
+| `dispatcher-cli` | client credentials | `DISPATCHER` | `POST/GET /api/orders` |
+| `/actuator/**` | — | — | открыт (пробы k8s/compose) |
+
+Realm описан JSON-ом (**realm as code**): `keycloak/realm-tech-dispatcher.json` импортируется
+при старте контейнера — никаких ручных кликов в админке. Админка на всякий случай:
+`http://localhost:8180`, логин/пароль `admin/admin`.
+
+```bash
+# получить токен (client credentials)
+TOKEN=$(curl -s -X POST http://localhost:8180/realms/tech-dispatcher/protocol/openid-connect/token \
+  -d grant_type=client_credentials -d client_id=dispatcher-cli -d client_secret=dispatcher-secret \
+  | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+
+# создать заявку с токеном
+curl -X POST http://localhost:8083/api/orders -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $TOKEN" -d '{"description":"Deliver parts"}'
+
+# без токена → 401; токен устройства на заявках → 403
+```
+
+Эмулятор машин получает токен сам (`scripts/telemetry-emulator.sh`, client credentials,
+обновление за 30 с до истечения; `SKIP_AUTH=1` — если Keycloak не поднят).
+
+Грабли, на которые мы наступили (и вы не наступите):
+- **issuer mismatch**: в dev-режиме Keycloak ставит `iss` в токене по URL запроса; с хоста это
+  `localhost:8180`, а сервисы внутри сети валидируют `keycloak:8180` → все токены 401.
+  Лечение: `KC_HOSTNAME=keycloak` (пининг hostname) + единый порт внутри и снаружи (`KC_HTTP_PORT: 8180`).
+- **маппинг портов**: внутри compose-сети сервис ходит на родной порт контейнера, а не на
+  опубликованный на хосте.
+- **вложенные клеймы**: `JwtGrantedAuthoritiesConverter` читает клеймы плоско —
+  `realm_access.roles` достаётся вручную (см. `SecurityConfig`).
+- ленивый `SupplierJwtDecoder`: неверный issuer не валит старт приложения, а стреляет
+  на первом запросе с токеном — ищите 500 в логах, а не падение контейнера.
+
 ## Тесты
 
-Пять интеграционных тестов на **реальных Kafka и PostgreSQL** (Testcontainers,
+Восемь интеграционных тестов на **реальных Kafka, PostgreSQL и Keycloak** (Testcontainers,
 `@ServiceConnection`). Требуется запущенный Docker.
 
 ```bash
@@ -138,6 +185,7 @@ notification-service валится на сообщениях, у которых
 | `SagaHappyPathTest` | заявка → резерв → подтверждение → `order.dispatched` |
 | `SagaCompensationTest` | сбой подтверждения → `dispatch.cancelled` + `order.failed` |
 | `NotificationDlqIntegrationTest` | poison → ретраи → сообщение в `.DLT` |
+| `OrderAuthIntegrationTest` | Keycloak: 401 без токена / 201 с ролью DISPATCHER / 403 с ролью DEVICE |
 
 ### Троблшутинг окружения (Windows)
 - Testcontainers не видит Docker: в `~/.testcontainers.properties` укажи
@@ -207,6 +255,9 @@ docker-compose.yml        локальный стек
 - Outbox-релей масштабируется только с блокировками (`FOR UPDATE SKIP LOCKED`) или шардированием по ключу.
 - События без версионирования схемы; для эволюции — Schema Registry + Avro/Protobuf.
 - Компенсация в fleet-service возвращает машину без проверки на поломку (упрощение, см. комментарий в коде).
-- Пароли БД в env без Secret'ов; в k8s — Secret/vault.
-- Нет авторизации REST (Spring Security подключается отдельно).
+- Пароли БД и секреты Keycloak в env без Secret'ов; в k8s — Secret/vault.
+- Внутренний трафик Kafka не аутентифицируется (PLAINTEXT): в проде SASL/SSL на брокере
+  и, при необходимости, OAUTHBEARER-токены для консьюмеров.
+- Keycloak в dev-режиме (`start-dev`) без TLS; UI-флоу (authorization code) для людей не заведён —
+  пока только machine-to-machine.
 - Наблюдаемость: actuator+logs; дальше — Micrometer + Prometheus/Grafana, трейсинг с корреляцией по orderId.

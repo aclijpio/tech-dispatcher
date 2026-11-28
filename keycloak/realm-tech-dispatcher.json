@@ -1,0 +1,50 @@
+{
+  "realm": "tech-dispatcher",
+  "enabled": true,
+  "sslRequired": "none",
+  "accessTokenLifespan": 300,
+  "roles": {
+    "realm": [
+      { "name": "DEVICE", "description": "Устройства: отправка телеметрии" },
+      { "name": "DISPATCHER", "description": "Диспетчеры: управление заявками" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "telemetry-emulator",
+      "name": "Эмулятор машин (machine-to-machine)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "telemetry-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    },
+    {
+      "clientId": "dispatcher-cli",
+      "name": "Диспетчерский CLI (machine-to-machine)",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "dispatcher-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-telemetry-emulator",
+      "enabled": true,
+      "serviceAccountClientId": "telemetry-emulator",
+      "realmRoles": ["DEVICE"]
+    },
+    {
+      "username": "service-account-dispatcher-cli",
+      "enabled": true,
+      "serviceAccountClientId": "dispatcher-cli",
+      "realmRoles": ["DISPATCHER"]
+    }
+  ]
+}
