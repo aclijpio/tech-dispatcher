@@ -21,6 +21,10 @@ public class KafkaConsumerConfig {
         var factory = new ConcurrentKafkaListenerContainerFactory<String, Object>();
         factory.setConsumerFactory(consumerFactory);
         factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.MANUAL);
+        // трейсинг: наблюдаемость для распределённого трейса (traceId из заголовков записей).
+        // ВАЖНО: boot-свойство spring.kafka.listener.observation-enabled применяется только
+        // к его автоконфигурированной фабрике — кастомную фабрику включаем вручную.
+        factory.getContainerProperties().setObservationEnabled(true);
         // 3 попытки с паузой 1с между ними; после исчерпания обработчик ошибок
         // залогирует и пропустит запись (консьюмер не встанет на месте)
         factory.setCommonErrorHandler(new DefaultErrorHandler(new FixedBackOff(1000L, 2L)));

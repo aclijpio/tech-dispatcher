@@ -4,8 +4,15 @@ server:
 spring:
   application:
     name: notification-service
+  # Java 21: HTTP-воркеры Tomcat на виртуальных потоках
+  threads:
+    virtual:
+      enabled: true
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    # наблюдаемость: traceId читается из заголовков входящих событий
+    listener:
+      observation-enabled: true
     consumer:
       group-id: notification-service
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
@@ -24,6 +31,12 @@ spring:
         spring.json.add.type.headers: false
 
 management:
+  tracing:
+    sampling:
+      probability: 1.0
+  zipkin:
+    tracing:
+      endpoint: ${ZIPKIN_ENDPOINT:http://localhost:9411/api/v2/spans}
   endpoints:
     web:
       exposure:

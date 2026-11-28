@@ -1,5 +1,7 @@
 # tech-dispatcher — Диспетчер техники
 
+[![CI](https://github.com/aclijpio/tech-dispatcher/actions/workflows/ci.yml/badge.svg)](https://github.com/aclijpio/tech-dispatcher/actions/workflows/ci.yml)
+
 Платформа назначения заявок мобильным бригадам с телеметрией от машин.
 Пет-проект на **Apache Kafka + микросервисы**: сага-оркестрация, транзакционный outbox,
 retry/DLQ, Testcontainers, Kubernetes-манифесты.
@@ -208,6 +210,31 @@ Spring AI MCP-сервер (stdio-транспорт): AI-клиент (ZCode, C
 > У консьюмер-сервисов (fleet, saga, notification) не было web-стартера — actuator не слушал
 > HTTP вообще, health-пробы k8s никогда бы не прошли. Фикс: `spring-boot-starter-web`
 > во всех консьюмерах.
+
+## Распределённый трейсинг (Micrometer Tracing → Zipkin) + виртуальные потоки
+
+Каждая телеметрия/заявка получает **traceId**, который прошивается через HTTP и **заголовки
+Kafka-записей** (spring-kafka observation + Brave). В Zipkin (`:9411`) виден весь путь события:
+
+```
+telemetry-ingest: http post /api/telemetry (SERVER)
+  └─ telemetry-ingest: telemetry.raw send (PRODUCER)
+       └─ fleet-service: telemetry.raw receive (CONSUMER)
+            └─ fleet-service: fleet.status-changed send (PRODUCER)
+                 ├─ dispatch-saga: receive (CONSUMER)
+                 └─ notification-service: receive (CONSUMER)
+```
+
+- Зависимости: `micrometer-tracing-bridge-brave` + `zipkin-reporter-brave` (версии — из BOM Boot 3.5).
+- Виртуальные потоки Java 21: `spring.threads.virtual.enabled: true` во всех сервисах.
+
+> [!warning] Грабли трейсинга
+> 1. **Кастомные фабрики листенеров** не наследуют `spring.kafka.listener.observation-enabled`
+>    — включать вручную: `containerProperties.setObservationEnabled(true)`.
+> 2. **Outbox рвёт трейс** по определению: событие отправляет планировщик позже HTTP-запроса.
+>    Для сшивки нужно хранить traceId в outbox-строке и восстанавливать контекст при отправке.
+> 3. Zipkin in-memory быстро вытесняет старые трейсы при активном скрейпе — свежий трейс
+>    ищите сразу после запроса.
 
 ## Тесты
 

@@ -4,6 +4,10 @@ server:
 spring:
   application:
     name: order-service
+  # Java 21: HTTP-воркеры Tomcat на виртуальных потоках
+  threads:
+    virtual:
+      enabled: true
   security:
     oauth2:
       resourceserver:
@@ -19,6 +23,11 @@ spring:
     open-in-view: false
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    # наблюдаемость: traceId прошивается в исходящие события и читается из входящих
+    template:
+      observation-enabled: true
+    listener:
+      observation-enabled: true
     consumer:
       group-id: order-service
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
@@ -36,6 +45,12 @@ spring:
         spring.json.add.type.headers: false
 
 management:
+  tracing:
+    sampling:
+      probability: 1.0
+  zipkin:
+    tracing:
+      endpoint: ${ZIPKIN_ENDPOINT:http://localhost:9411/api/v2/spans}
   endpoints:
     web:
       exposure:
